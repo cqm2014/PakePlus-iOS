@@ -5,14 +5,15 @@ struct BottomMenuView: View {
     @State private var selectedTab = 0
     @State private var isShowingDrawer = false
     @State private var isShowingMenu = false
-    
+    @State private var navigationError: Error?
+
     // Define your URLs here
     private let urls = [
         "https://www.baidu.com/",
         "https://juejin.cn/",
         "https://chat.deepseek.com/",
     ]
-    
+
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -25,13 +26,13 @@ struct BottomMenuView: View {
                             .font(.title2)
                             .foregroundColor(.primary)
                     }
-                    
+
                     Spacer()
-                    
+
                     Text("PakePlus")
-                    
+
                     Spacer()
-                    
+
                     // 自定义菜单按钮
                     Button(action: {
                         isShowingMenu.toggle()
@@ -44,16 +45,30 @@ struct BottomMenuView: View {
                 .background(Color(.systemBackground))
                 .padding(.horizontal)
                 .padding(.vertical, 6)
-                
+
                 // WebView for the selected URL
-                WebView(url: URL(string: urls[selectedTab])!)
-                    .edgesIgnoringSafeArea(.top)
-                
+                if let url = URL(string: urls[selectedTab]) {
+                    ZStack {
+                        WebView(url: url, navigationError: $navigationError)
+                            .edgesIgnoringSafeArea(.top)
+
+                        if let error = navigationError {
+                            NavigationErrorView(
+                                errorMessage: error.localizedDescription,
+                                retryAction: { navigationError = nil }
+                            )
+                        }
+                    }
+                } else {
+                    InvalidURLView(urlString: urls[selectedTab])
+                }
+
                 // Bottom Tab Bar
                 HStack(spacing: 0) {
                     ForEach(0 ..< urls.count, id: \.self) { index in
                         Button(action: {
                             selectedTab = index
+                            navigationError = nil
                         }) {
                             VStack {
                                 Image(systemName: tabIcon(for: index))
@@ -75,7 +90,7 @@ struct BottomMenuView: View {
                     alignment: .top
                 )
             }
-            
+
             // 自定义菜单
             if isShowingMenu {
                 Image(systemName: "arrowtriangle.up.fill")
@@ -95,7 +110,7 @@ struct BottomMenuView: View {
                     }
                     .background(Color(.systemGray6))
                     .cornerRadius(8, corners: [.topLeft, .topRight])
-                    
+
                     Button(action: {
                         // 外部打开动作
                         isShowingMenu = false
@@ -106,7 +121,7 @@ struct BottomMenuView: View {
                             .frame(width: 100)
                     }
                     .background(Color(.systemGray6))
-                    
+
                     Button(action: {
                         // 重新加载动作
                         isShowingMenu = false
@@ -123,7 +138,7 @@ struct BottomMenuView: View {
                 .transition(.opacity)
                 .background(Color.white.opacity(0.0001))
             }
-            
+
             // Side Drawer
             SideDrawerView(isShowing: $isShowingDrawer)
         }
@@ -133,7 +148,7 @@ struct BottomMenuView: View {
             }
         }
     }
-    
+
     private func tabIcon(for index: Int) -> String {
         switch index {
         case 0:
@@ -146,7 +161,7 @@ struct BottomMenuView: View {
             return "circle.fill"
         }
     }
-    
+
     private func tabTitle(for index: Int) -> String {
         switch index {
         case 0:

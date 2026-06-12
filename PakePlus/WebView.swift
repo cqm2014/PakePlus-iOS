@@ -8,24 +8,45 @@
 import SwiftUI
 import WebKit
 
+enum JSLoadError: Error, LocalizedError {
+    case fileNotFound(String)
+    case readFailed(String, Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .fileNotFound(let name):
+            return "Could not find \(name).js in bundle"
+        case .readFailed(let name, let underlying):
+            return "Error loading \(name).js: \(underlying.localizedDescription)"
+        }
+    }
+}
+
 struct WebView: UIViewRepresentable {
     let url: URL
     let debug = false
+    @Binding var navigationError: Error?
 
     func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView()
-        
+        webView.navigationDelegate = context.coordinator
+
         // debug script
-        if debug, let debugScript = WebView.loadJSFile(named: "vConsole") {
-            let fullScript = debugScript + "\nvar vConsole = new window.VConsole();"
-            let userScript = WKUserScript(
-                source: fullScript,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
-            webView.configuration.userContentController.addUserScript(userScript)
+        if debug {
+            do {
+                let debugScript = try WebView.loadJSFile(named: "vConsole")
+                let fullScript = debugScript + "\nvar vConsole = new window.VConsole();"
+                let userScript = WKUserScript(
+                    source: fullScript,
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true
+                )
+                webView.configuration.userContentController.addUserScript(userScript)
+            } catch {
+                print("[WebView] Failed to load debug script: \(error.localizedDescription)")
+            }
         }
-        
+
         // disable double tap zoom
         let script = """
             var meta = document.createElement('meta');
@@ -35,29 +56,32 @@ struct WebView: UIViewRepresentable {
         """
         let scriptInjection = WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
         webView.configuration.userContentController.addUserScript(scriptInjection)
-        
+
         // load custom script
-        if let customScript = WebView.loadJSFile(named: "custom") {
+        do {
+            let customScript = try WebView.loadJSFile(named: "custom")
             let userScript = WKUserScript(
                 source: customScript,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             )
             webView.configuration.userContentController.addUserScript(userScript)
+        } catch {
+            print("[WebView] Failed to load custom script: \(error.localizedDescription)")
         }
 
         // load url
         webView.load(URLRequest(url: url))
-        
+
         // Add gesture recognizers
         let rightSwipeGesture = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRightSwipe(_:)))
         rightSwipeGesture.direction = .right
         webView.addGestureRecognizer(rightSwipeGesture)
-        
+
         let leftSwipeGesture = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeftSwipe(_:)))
         leftSwipeGesture.direction = .left
         webView.addGestureRecognizer(leftSwipeGesture)
-        
+
         return webView
     }
 
@@ -67,23 +91,27 @@ struct WebView: UIViewRepresentable {
         uiView.load(request)
     }
 
-    // add coordinator to prevent zoom
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(navigationError: $navigationError)
     }
 
-    class Coordinator: NSObject, UIScrollViewDelegate {
+    class Coordinator: NSObject, UIScrollViewDelegate, WKNavigationDelegate {
+        @Binding var navigationError: Error?
+
+        init(navigationError: Binding<Error?>) {
+            _navigationError = navigationError
+        }
+
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-            // disable zoom
             return nil
         }
-        
+
         @objc func handleRightSwipe(_ gesture: UISwipeGestureRecognizer) {
             if let webView = gesture.view as? WKWebView, webView.canGoBack {
                 webView.goBack()
             }
         }
-        
+
         @objc func handleLeftSwipe(_ gesture: UISwipeGestureRecognizer) {
             if let webView = gesture.view as? WKWebView, webView.canGoForward {
                 webView.goForward()
@@ -91,26 +119,32 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            print("didFinish navigation: \(String(describing: webView.url))")
-            // currentURL = webView.url
+            navigationError = nil
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            navigationError = error
+            print("[WebView] Navigation failed: \(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            navigationError = error
+            print("[WebView] Provisional navigation failed: \(error.localizedDescription)")
         }
     }
 }
 
 
 extension WebView {
-    static func loadJSFile(named filename: String) -> String? {
+    static func loadJSFile(named filename: String) throws -> String {
         guard let path = Bundle.main.path(forResource: filename, ofType: "js") else {
-            print("Could not find \(filename).js in bundle")
-            return nil
+            throw JSLoadError.fileNotFound(filename)
         }
-        
+
         do {
-            let jsString = try String(contentsOfFile: path, encoding: .utf8)
-            return jsString
+            return try String(contentsOfFile: path, encoding: .utf8)
         } catch {
-            print("Error loading \(filename).js: \(error)")
-            return nil
+            throw JSLoadError.readFailed(filename, error)
         }
     }
 }
